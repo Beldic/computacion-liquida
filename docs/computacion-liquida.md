@@ -528,7 +528,7 @@ Cada nodo podrá emitir periódicamente un anuncio mínimo:
 {
   "node_id": "node-b",
   "protocol": "BCM/0.1",
-  "address": "192.168.1.32",
+  "address": "10.20.30.12",
   "port": 7420,
   "runtime": "BCM-PY/0.1",
   "available_memory": 268435456,
@@ -782,6 +782,10 @@ Los cuatro primeros puntos se implementaron en BCM/0.2-A. El [piloto 0.4.0a1](la
 6. Migrar una generación suspendida.
 7. Continuarla en B y devolver el resultado.
 
+### Ensayo intermedio de cuatro equipos
+
+El [anillo del piloto LAN](anillo-0.4.md) encadenó tres cesiones y una devolución final entre Windows, macOS, Kali y Ubuntu. Se verificaron las cinco generaciones de una vuelta continua y de otra con recuperación desde disco en el tercer nodo. La ruta estaba prefijada y cada cesión usó el registro de su pareja de identidades. El descubrimiento y la planificación siguen pendientes.
+
 ### Fase 6 — Descubrimiento y planificación
 
 **Resultado:** el nodo de origen encuentra automáticamente un destino adecuado.
@@ -938,6 +942,7 @@ El prototipo será funcional cuando cumpla simultáneamente:
 - [ ] Impide ejecutar una generación sin propiedad.
 - [x] Migra un bloque entre dos procesos locales.
 - [x] Migra un bloque entre dos equipos de la LAN. [Prueba física entre Windows y macOS](lan-0.4.md#resultado-de-la-prueba-física).
+- [x] Completa un [anillo de cuatro equipos](anillo-0.4.md) y permite reanudarlo desde la tercera generación guardada.
 - [x] Obtiene el mismo resultado local y entre dos procesos en el ejemplo de referencia.
 - [x] Conserva la genealogía de generaciones.
 - [x] Rechaza entradas malformadas sin ejecutar código Python.

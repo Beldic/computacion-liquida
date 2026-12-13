@@ -1,5 +1,7 @@
 # Prueba BCM entre Windows y un Mac mini
 
+El [ensayo de cuatro nodos](anillo-0.4.md) reutiliza este protocolo y añade una ruta fija por Kali y Ubuntu. Los programas tienen identificadores y hashes distintos. Usa los valores de la guía correspondiente.
+
 El equipo A (Windows) ejecuta dos instrucciones `PUSH` y un `YIELD`. El equipo B (Mac) recibe el bloque suspendido, verifica la cesión y ejecuta `ADD`, `STORE 0` y `HALT`. El resultado vuelve a Windows por la misma conexión. La prueba compara el hash de la generación final con el de [suma-final.snapshot.json](../examples/suma-final.snapshot.json).
 
 ## Resultado de la prueba física

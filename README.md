@@ -6,7 +6,18 @@ Computación Líquida investiga un modelo en el que código, memoria y continuac
 
 > Concepto original y autoría: **Jordi Casado Sobrepere | Filosofía Sobreperiana**
 
-La versión experimental **0.4.0a1** permite suspender un bloque en el equipo A, ceder un quantum al equipo B y recuperar su siguiente generación. La primera prueba reproduce el ejemplo de la suma 2 + 2. A se detiene en `YIELD` con la pila `[2, 2]`. B continúa desde `pc = 3` y devuelve el resultado `heap[0] = 4`. A verifica el hash final publicado en este repositorio.
+En el **piloto físico de cuatro equipos**, Windows inició una suma, el Mac mini añadió el segundo operando, Kali sumó y Ubuntu guardó el 4 en memoria. Windows recibió y verificó el resultado. Una primera vuelta se recuperó desde el estado persistido en Kali. Otra, con un identificador nuevo, completó el recorrido en **4,711 s** sin contar el inicio de las sesiones SSH. Es una medición individual.
+
+**[Resultados, trazas y reproducción del anillo](docs/anillo-0.4.md)** · [Coordinador](examples/anillo/probar.py) · [Cinco estados de la vuelta continua](examples/anillo/v2/)
+
+Para ensayarlo en una sola máquina con Python 3.12 o posterior y OpenSSL, ejecuta desde la raíz del proyecto
+
+```sh
+python examples/anillo/probar.py --local --vuelta
+python examples/anillo/probar.py --local --simular-corte
+```
+
+La versión experimental **0.4.0a1** permite suspender un bloque en el equipo A, ceder un quantum al equipo B y recuperar su siguiente generación. El anillo encadena esas cesiones por parejas. En el ejemplo original de dos nodos, A se detiene en `YIELD` con la pila `[2, 2]`. B continúa desde `pc = 3` y devuelve `heap[0] = 4`.
 
 **[Resultado de la prueba física entre Windows y Mac mini](docs/lan-0.4.md#resultado-de-la-prueba-física)** · [Cómo reproducirla](docs/lan-0.4.md#preparación) · [Formato de transporte y garantías](docs/lan-0.4.md#protocolo)
 
@@ -186,7 +197,7 @@ computacion-liquida/
 ├── src/bcm/          Núcleo del intérprete
 ├── tests/            Pruebas unitarias
 ├── examples/         Bloques BCM ejecutables
-└── docs/             Fundamentos conceptuales
+└── docs/             Fundamentos, protocolos y ensayos físicos
 ```
 
 ## Frontera de seguridad
@@ -198,7 +209,7 @@ Esta versión está destinada a una LAN de laboratorio. `receive` solo almacena.
 ## Próximos hitos
 
 - Firmas de snapshots verificables fuera de la sesión TLS y políticas de capacidades.
-- Coordinación entre más de dos nodos y recuperación ante pérdida de un registro.
+- Generalización del anillo fijo a otras rutas y recuperación ante pérdida de un registro.
 - Descubrimiento y planificación de trabajo dentro de una LAN de laboratorio.
 
 ## Licencia
