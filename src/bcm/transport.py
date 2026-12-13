@@ -1,23 +1,18 @@
-"""Transporte TCP local y verificable para snapshots BCM."""
+"""Tramas BCM y transporte TCP de loopback compatible con BCM-WIRE/0.2."""
 
 from __future__ import annotations
 
 import ipaddress
-import math
 import re
 import socket
 import struct
+import time
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from .codec import (
-    canonical_json_bytes,
-    load_json_file,
-    loads_json,
-    write_canonical_json_file,
-)
+from .codec import canonical_json_bytes, loads_json
 from .errors import (
     BCMError,
     DecodeError,
@@ -27,6 +22,7 @@ from .errors import (
     WireProtocolError,
 )
 from .snapshot import BlockSnapshot
+from .store import store_snapshot
 
 WIRE_PROTOCOL = "BCM-WIRE/0.2"
 DEFAULT_HOST = "127.0.0.1"
@@ -90,10 +86,9 @@ def _validate_content_hash(value: object) -> str:
 def _validate_timeout(timeout: float) -> None:
     if (
         type(timeout) not in {int, float}
-        or not math.isfinite(timeout)
-        or timeout <= 0
+        or not 0 < timeout <= 86_400
     ):
-        raise WireProtocolError("timeout debe ser un número positivo")
+        raise WireProtocolError("timeout debe estar entre 0 (excluido) y 86400 s")
 
 
 def _validate_port(port: int, *, allow_zero: bool = False) -> None:
@@ -147,11 +142,26 @@ def send_document(
         raise TransportError("falló el envío del frame BCM") from exc
 
 
-def _receive_exact(connection: socket.socket, size: int) -> bytes:
+def receive_exact(connection: socket.socket, size: int) -> bytes:
+    timeout = connection.gettimeout()
+    if timeout is None:
+        return _read_bytes(connection, size, None)
+    try:
+        return _read_bytes(connection, size, time.monotonic() + timeout)
+    finally:
+        connection.settimeout(timeout)
+
+
+def _read_bytes(connection: socket.socket, size: int, deadline: float | None) -> bytes:
     chunks = bytearray()
     while len(chunks) < size:
         try:
-            chunk = connection.recv(size - len(chunks))
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                connection.settimeout(remaining)
+            chunk = connection.recv(min(size - len(chunks), 65_536))
         except socket.timeout as exc:
             raise TransportError("tiempo agotado durante la recepción") from exc
         except OSError as exc:
@@ -168,7 +178,7 @@ def receive_document(
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
 ) -> Any:
     _validate_frame_limit(max_frame_bytes)
-    header = _receive_exact(connection, _FRAME_HEADER.size)
+    header = receive_exact(connection, _FRAME_HEADER.size)
     (payload_size,) = _FRAME_HEADER.unpack(header)
     if payload_size == 0:
         raise WireProtocolError("un frame BCM no puede estar vacío")
@@ -178,7 +188,10 @@ def receive_document(
             f"de {max_frame_bytes}"
         )
 
-    payload = _receive_exact(connection, payload_size)
+    return decode_document(receive_exact(connection, payload_size))
+
+
+def decode_document(payload: bytes) -> Any:
     try:
         text = payload.decode("utf-8")
     except UnicodeDecodeError as exc:
@@ -319,22 +332,6 @@ def parse_transfer_response(
     return TransferReceipt(response_id, response_hash, root["stored"])
 
 
-def store_snapshot(snapshot: BlockSnapshot, inbox: Path) -> tuple[Path, bool]:
-    snapshot.verify()
-    inbox.mkdir(parents=True, exist_ok=True)
-    target = inbox / f"{snapshot.content_hash}.snapshot.json"
-    try:
-        write_canonical_json_file(target, snapshot.to_document())
-    except FileExistsError:
-        existing = BlockSnapshot.from_document(load_json_file(target))
-        if existing != snapshot:
-            raise IntegrityError(
-                "el almacén contiene otro snapshot bajo la misma identidad"
-            )
-        return target, False
-    return target, True
-
-
 def create_listener(
     host: str = DEFAULT_HOST,
     port: int = DEFAULT_PORT,
@@ -342,13 +339,20 @@ def create_listener(
     backlog: int = 1,
 ) -> socket.socket:
     validate_loopback_host(host)
+    return bind_listener(DEFAULT_HOST if host == "localhost" else host, port, backlog)
+
+
+def bind_listener(host: str, port: int, backlog: int) -> socket.socket:
     _validate_port(port, allow_zero=True)
     if type(backlog) is not int or backlog <= 0:
         raise WireProtocolError("backlog debe ser un entero positivo")
 
     listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        else:
+            listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         listener.bind((host, port))
         listener.listen(backlog)
     except OSError as exc:
@@ -379,69 +383,80 @@ def receive_one(
     max_frame_bytes: int = DEFAULT_MAX_FRAME_BYTES,
 ) -> ReceivedTransfer:
     _validate_timeout(timeout)
+    _validate_frame_limit(max_frame_bytes)
+    validate_loopback_host(listener.getsockname()[0])
     listener.settimeout(timeout)
     try:
-        connection, address = listener.accept()
+        connection, _ = listener.accept()
     except socket.timeout as exc:
         raise TransportError("tiempo agotado esperando una conexión") from exc
     except OSError as exc:
         raise TransportError("falló la aceptación de la conexión") from exc
 
-    request_id: str | None = None
     with connection:
-        connection.settimeout(timeout)
-        try:
-            document = receive_document(
-                connection,
-                max_frame_bytes=max_frame_bytes,
-            )
-            if isinstance(document, dict):
-                candidate_id = document.get("request_id")
-                if (
-                    isinstance(candidate_id, str)
-                    and _REQUEST_ID_PATTERN.fullmatch(candidate_id) is not None
-                ):
-                    request_id = candidate_id
-            request_id, snapshot = parse_transfer_request(document)
-            path, stored = store_snapshot(snapshot, inbox)
-            response = make_acceptance(
-                request_id,
-                snapshot.content_hash,
-                stored=stored,
-            )
-            send_document(
-                connection,
-                response,
-                max_frame_bytes=max_frame_bytes,
-            )
-            peer = f"{address[0]}:{address[1]}"
-            return ReceivedTransfer(
-                request_id=request_id,
-                content_hash=snapshot.content_hash,
-                block_id=snapshot.block_id,
-                generation=snapshot.generation,
-                stored=stored,
-                path=path,
-                peer=peer,
-            )
-        except BCMError as exc:
-            _best_effort_rejection(
-                connection,
-                request_id,
-                "invalid-request",
-                str(exc),
-                max_frame_bytes,
-            )
-            raise
-        except OSError:
-            _best_effort_rejection(
-                connection,
-                request_id,
-                "storage-error",
-                "no se pudo almacenar el snapshot",
-                max_frame_bytes,
-            )
-            raise
+        return receive_local(connection, inbox, timeout, max_frame_bytes)
+
+
+def receive_local(
+    connection: socket.socket, inbox: Path, timeout: float, max_frame_bytes: int,
+) -> ReceivedTransfer:
+    address = connection.getpeername()
+    validate_loopback_host(address[0])
+    validate_loopback_host(connection.getsockname()[0])
+    request_id: str | None = None
+    connection.settimeout(timeout)
+    try:
+        document = receive_document(
+            connection,
+            max_frame_bytes=max_frame_bytes,
+        )
+        if isinstance(document, dict):
+            candidate_id = document.get("request_id")
+            if (
+                isinstance(candidate_id, str)
+                and _REQUEST_ID_PATTERN.fullmatch(candidate_id) is not None
+            ):
+                request_id = candidate_id
+        request_id, snapshot = parse_transfer_request(document)
+        path, stored = store_snapshot(snapshot, inbox)
+        response = make_acceptance(
+            request_id,
+            snapshot.content_hash,
+            stored=stored,
+        )
+        send_document(
+            connection,
+            response,
+            max_frame_bytes=max_frame_bytes,
+        )
+        peer = f"{address[0]}:{address[1]}"
+        return ReceivedTransfer(
+            request_id=request_id,
+            content_hash=snapshot.content_hash,
+            block_id=snapshot.block_id,
+            generation=snapshot.generation,
+            stored=stored,
+            path=path,
+            peer=peer,
+        )
+    except BCMError as exc:
+        _best_effort_rejection(
+            connection,
+            request_id,
+            "invalid-request",
+            str(exc),
+            max_frame_bytes,
+        )
+        raise
+    except OSError:
+        _best_effort_rejection(
+            connection,
+            request_id,
+            "storage-error",
+            "no se pudo almacenar el snapshot",
+            max_frame_bytes,
+        )
+        raise
 
 
 def send_snapshot(
@@ -454,6 +469,8 @@ def send_snapshot(
     request_id: str | None = None,
 ) -> TransferReceipt:
     validate_loopback_host(host)
+    if host == "localhost":
+        host = DEFAULT_HOST
     _validate_port(port)
     _validate_timeout(timeout)
     request = make_transfer_request(snapshot, request_id=request_id)

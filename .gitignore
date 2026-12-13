@@ -11,4 +11,10 @@ dist/
 .coverage
 htmlcov/
 .DS_Store
+*.key
+*.crt
+*.pem
+.bcm/
+bcm-inbox/
+transfers.sqlite3*
 

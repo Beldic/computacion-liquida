@@ -224,6 +224,8 @@ class BlockSnapshot:
             limits=block.limits,
             content_hash=claimed_hash,
         )
+        if snapshot.to_payload() != payload:
+            raise IntegrityError("el payload no usa la representación exacta BCM")
         snapshot.verify()
         return snapshot
 
@@ -257,7 +259,7 @@ def create_snapshot(
             raise GenealogyError(
                 "el bloque mutable no procede de la generación del progenitor"
             )
-        if normalized.code != parent.code:
+        if not _same_code(normalized.code, parent.code):
             raise GenealogyError("el código cambió entre dos generaciones")
         if tuple(sorted(normalized.capabilities)) != parent.capabilities:
             raise GenealogyError("las capacidades cambiaron entre dos generaciones")
@@ -282,6 +284,13 @@ def create_snapshot(
     return snapshot
 
 
+def _same_code(left: tuple[Instruction, ...], right: tuple[Instruction, ...]) -> bool:
+    # En Python, True == 1. En la máquina virtual son operandos distintos.
+    return canonical_json_bytes([i.to_dict() for i in left]) == canonical_json_bytes(
+        [i.to_dict() for i in right]
+    )
+
+
 def verify_parent(child: BlockSnapshot, parent: BlockSnapshot) -> None:
     child.verify()
     parent.verify()
@@ -294,11 +303,9 @@ def verify_parent(child: BlockSnapshot, parent: BlockSnapshot) -> None:
         raise GenealogyError("la identidad del bloque cambió en la genealogía")
     if child.generation != parent.generation + 1:
         raise GenealogyError("las generaciones no son consecutivas")
-    if child.code != parent.code:
+    if not _same_code(child.code, parent.code):
         raise GenealogyError("el código cambió en la genealogía")
     if child.capabilities != parent.capabilities:
         raise GenealogyError("las capacidades cambiaron en la genealogía")
     if child.limits != parent.limits:
         raise GenealogyError("los límites cambiaron en la genealogía")
-    if parent.state.halted:
-        raise GenealogyError("un snapshot finalizado no puede tener descendencia")

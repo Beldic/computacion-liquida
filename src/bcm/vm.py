@@ -16,6 +16,8 @@ from .model import (
 )
 from .validator import validate_block
 
+_MAX_EXECUTED_TOTAL = (1 << MAX_INTEGER_BITS) - 1
+
 
 class RunEvent(str, Enum):
     HALTED = "halted"
@@ -53,9 +55,13 @@ class VirtualMachine:
 
         executed = 0
         while executed < budget:
+            if block.state.executed_total == _MAX_EXECUTED_TOTAL:
+                raise ResourceLimitError("executed_total excedería el límite BCM")
             event = self._execute_one(block)
             executed += 1
             block.state.executed_total += 1
+            if event is not RunEvent.HALTED and block.state.pc >= len(block.code):
+                raise ExecutionError("el contador de programa cayó fuera del código")
             if event is not None:
                 return RunResult(event, executed=executed, pc=block.state.pc)
 

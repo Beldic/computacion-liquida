@@ -85,6 +85,8 @@ def validate_block(block: BCMBlock) -> None:
     if not is_bounded_integer(state.executed_total) or state.executed_total < 0:
         raise ValidationError("executed_total debe ser un entero no negativo")
 
+    if not _is_non_negative_int(state.pc) or type(state.halted) is not bool:
+        raise ValidationError("estado del contador de programa inválido")
     if state.halted:
         if state.pc > len(block.code):
             raise ValidationError("el contador detenido está fuera del programa")

@@ -51,4 +51,4 @@ __all__ = [
     "verify_parent",
 ]
 
-__version__ = "0.2.0a2"
+__version__ = "0.4.0a1"

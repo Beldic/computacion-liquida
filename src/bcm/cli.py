@@ -4,21 +4,32 @@ from __future__ import annotations
 
 import argparse
 import json
+import socket
+import sqlite3
 import sys
 from pathlib import Path
 from typing import Sequence
 
 from .codec import load_json_file, write_canonical_json_file
+from . import lan
 from .errors import BCMError, ExecutionError
+from .identity import PROTOCOL, Node, create_identity, exchange, pair
+from .migration import DEMO_YIELD, migrate, start_demo, work
 from .model import BCMBlock
+from .service import serve
 from .snapshot import BlockSnapshot, create_snapshot, verify_parent
+from .store import history
 from .transport import (
     DEFAULT_HOST,
     DEFAULT_MAX_FRAME_BYTES,
     DEFAULT_PORT,
     DEFAULT_TIMEOUT,
+    WIRE_PROTOCOL,
+    _validate_content_hash,
+    _validate_frame_limit,
+    _validate_timeout,
     create_listener,
-    receive_one,
+    receive_local,
     send_snapshot,
 )
 from .validator import validate_block
@@ -153,15 +164,20 @@ def _restore_command(args: argparse.Namespace) -> int:
 
 def _send_command(args: argparse.Namespace) -> int:
     snapshot = load_snapshot(args.path)
-    receipt = send_snapshot(
-        snapshot,
-        host=args.host,
-        port=args.port,
-        timeout=args.timeout,
-        max_frame_bytes=args.max_frame_bytes,
-    )
+    if args.lan:
+        node = Node(args.lan, server=False)
+        with node.connect(args.host, args.port, args.timeout) as channel:
+            receipt = lan.transmit(channel, snapshot, args.max_frame_bytes)
+    else:
+        receipt = send_snapshot(
+            snapshot,
+            host=args.host,
+            port=args.port,
+            timeout=args.timeout,
+            max_frame_bytes=args.max_frame_bytes,
+        )
     summary = {
-        "wire_protocol": "BCM-WIRE/0.2",
+        "wire_protocol": PROTOCOL if args.lan else WIRE_PROTOCOL,
         "request_id": receipt.request_id,
         "content_hash": receipt.content_hash,
         "stored": receipt.stored,
@@ -171,33 +187,88 @@ def _send_command(args: argparse.Namespace) -> int:
     return 0
 
 
+def _init_command(args: argparse.Namespace) -> int:
+    digest = create_identity(args.directory)
+    print(json.dumps({"public": str(args.directory / "node.crt"), "sha256": digest}))
+    return 0
+
+
+def _history_command(args: argparse.Namespace) -> int:
+    print(json.dumps(history(args.inbox), indent=2))
+    return 0
+
+
+def _pair_command(args: argparse.Namespace) -> int:
+    expected = _validate_content_hash(args.sha256.lower())
+    if args.certificate:
+        digest = pair(args.directory, args.certificate, expected)
+    else:
+        digest = exchange(
+            args.directory, args.listen or args.connect, args.port, expected,
+            listen=bool(args.listen),
+        )
+    print(json.dumps({"peer_sha256": digest}))
+    return 0
+
+
+def _migrate_command(args: argparse.Namespace) -> int:
+    node = Node(args.lan, server=False)
+    snapshot = start_demo(node.directory / "inbox") if args.demo else load_snapshot(args.path)
+    with node.connect(args.host, args.port, args.timeout) as channel:
+        report = migrate(node, channel, snapshot, args.max_frame_bytes, demo=args.demo)
+    print(json.dumps(report, indent=2))
+    return 0
+
+
 def _receive_command(args: argparse.Namespace) -> int:
-    with create_listener(args.host, args.port) as listener:
+    node = Node(args.lan, server=True) if args.lan else None
+    protocol = PROTOCOL if node else WIRE_PROTOCOL
+    worker = args.command == "worker"
+    if worker:
+        approved = DEMO_YIELD if args.demo else _validate_content_hash(args.approve)
+
+    def handle(raw: socket.socket) -> None:
+        try:
+            if node:
+                with node.secure(raw, args.timeout) as channel:
+                    if worker:
+                        result = work(
+                            node, channel, approved, args.max_frame_bytes, demo=args.demo,
+                        )
+                        print(json.dumps(result), flush=True)
+                        return
+                    transfer, _ = lan.collect(channel, args.inbox, args.max_frame_bytes)
+            else:
+                transfer = receive_local(raw, args.inbox, args.timeout, args.max_frame_bytes)
+        except (BCMError, OSError) as exc:
+            if not args.serve:
+                raise
+            print(json.dumps({"accepted": False, "error": str(exc)[:512]}),
+                  file=sys.stderr, flush=True)
+            return
+        summary = {
+            "wire_protocol": protocol,
+            "request_id": transfer.request_id,
+            "content_hash": transfer.content_hash,
+            "id": transfer.block_id,
+            "generation": transfer.generation,
+            "stored": transfer.stored,
+            "path": str(transfer.path),
+            "peer": transfer.peer,
+            "accepted": True,
+            "executed": False,
+        }
+        print(json.dumps(summary), flush=True)
+
+    bind = node.listen if node else create_listener
+    with bind(args.host, args.port) as listener:
         bound_host, bound_port = listener.getsockname()
         print(
-            f"BCM/0.2-A escuchando en {bound_host}:{bound_port}",
+            f"{protocol} escuchando en {bound_host}:{bound_port}",
             file=sys.stderr,
             flush=True,
         )
-        transfer = receive_one(
-            listener,
-            args.inbox,
-            timeout=args.timeout,
-            max_frame_bytes=args.max_frame_bytes,
-        )
-    summary = {
-        "wire_protocol": "BCM-WIRE/0.2",
-        "request_id": transfer.request_id,
-        "content_hash": transfer.content_hash,
-        "id": transfer.block_id,
-        "generation": transfer.generation,
-        "stored": transfer.stored,
-        "path": str(transfer.path),
-        "peer": transfer.peer,
-        "accepted": True,
-        "executed": False,
-    }
-    print(json.dumps(summary, ensure_ascii=False, indent=2, sort_keys=True))
+        serve(listener, handle, timeout=args.timeout, continuous=args.serve)
     return 0
 
 
@@ -214,13 +285,16 @@ def _add_transport_arguments(
     parser: argparse.ArgumentParser,
     *,
     receive: bool = False,
+    require_lan: bool = False,
 ) -> None:
+    parser.add_argument("--lan", type=Path, required=require_lan, metavar="NODO",
+                        help="directorio con node.key, node.crt y peer.crt para TLS mutuo")
     parser.add_argument("--host", default=DEFAULT_HOST)
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     parser.add_argument(
         "--timeout",
         type=float,
-        default=30.0 if receive else DEFAULT_TIMEOUT,
+        default=(120.0 if require_lan else 30.0) if receive else DEFAULT_TIMEOUT,
         help="segundos máximos de espera",
     )
     parser.add_argument(
@@ -304,7 +378,7 @@ def build_parser() -> argparse.ArgumentParser:
     restore_parser.set_defaults(handler=_restore_command)
 
     send_parser = subparsers.add_parser(
-        "send", help="transmite un snapshot a otro proceso local"
+        "send", help="transmite un snapshot por loopback o por LAN con TLS"
     )
     send_parser.add_argument("path", type=Path)
     _add_transport_arguments(send_parser)
@@ -320,7 +394,41 @@ def build_parser() -> argparse.ArgumentParser:
         help="directorio de snapshots aceptados",
     )
     _add_transport_arguments(receive_parser, receive=True)
+    receive_parser.add_argument("--serve", action="store_true",
+                                help="recibir continuamente hasta Ctrl+C")
     receive_parser.set_defaults(handler=_receive_command)
+
+    init = subparsers.add_parser("init-node", help="crea una identidad TLS nueva")
+    init.add_argument("directory", type=Path)
+    init.set_defaults(handler=_init_command)
+
+    pairing = subparsers.add_parser("pair", help="comprueba y guarda el certificado del otro nodo")
+    pairing.add_argument("directory", type=Path)
+    partner = pairing.add_mutually_exclusive_group(required=True)
+    partner.add_argument("--certificate", type=Path, help="certificado público del otro nodo")
+    partner.add_argument("--listen", metavar="IP", help="espera en la IP local durante 120 s")
+    partner.add_argument("--connect", metavar="IP", help="conecta a la IP del otro nodo")
+    pairing.add_argument("--port", type=int, default=DEFAULT_PORT)
+    pairing.add_argument("--sha256", required=True, help="huella indicada por init-node")
+    pairing.set_defaults(handler=_pair_command)
+
+    lineage = subparsers.add_parser("history", help="verifica el registro de generaciones")
+    lineage.add_argument("--inbox", type=Path, required=True)
+    lineage.set_defaults(handler=_history_command)
+
+    origin = subparsers.add_parser("migrate", help="cede un quantum y recibe el resultado")
+    source = origin.add_mutually_exclusive_group(required=True)
+    source.add_argument("--demo", action="store_true", help="suspende la suma 2 + 2")
+    source.add_argument("--path", type=Path, help="snapshot autorizado en el destino")
+    _add_transport_arguments(origin, require_lan=True)
+    origin.set_defaults(handler=_migrate_command)
+
+    worker = subparsers.add_parser("worker", help="autoriza un único quantum por hash")
+    approval = worker.add_mutually_exclusive_group(required=True)
+    approval.add_argument("--demo", action="store_true", help="solo acepta el ejemplo 2 + 2")
+    approval.add_argument("--approve", metavar="SHA256", help="content_hash autorizado")
+    _add_transport_arguments(worker, receive=True, require_lan=True)
+    worker.set_defaults(handler=_receive_command, serve=False)
     return parser
 
 
@@ -328,7 +436,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if hasattr(args, "lan"):
+            _validate_timeout(args.timeout)
+            if args.lan:
+                lan.validate_limit(args.max_frame_bytes)
+            else:
+                _validate_frame_limit(args.max_frame_bytes)
         return args.handler(args)
-    except (BCMError, OSError) as exc:
+    except KeyboardInterrupt:
+        return 130
+    except (BCMError, OSError, sqlite3.Error) as exc:
         print(f"BCM error: {exc}", file=sys.stderr)
         return 2
