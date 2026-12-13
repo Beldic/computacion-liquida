@@ -20,7 +20,9 @@ from bcm.errors import (
     BCMError, GenealogyError, IntegrityError, RemoteRejectedError,
     TransportError, WireProtocolError,
 )
-from bcm.identity import Node, check_address, create_identity, find_openssl, fingerprint, pair
+from bcm.identity import (
+    Node, check_address, create_identity, exchange, find_openssl, fingerprint, pair,
+)
 from bcm.lan import (
     CHUNK_SIZE, MAX_BYTES, _receive_chunks, _validate_offer, collect, offer, transmit,
 )
@@ -332,6 +334,21 @@ class NetworkTests(unittest.TestCase):
         VirtualMachine().run(block)
         reference = create_snapshot(block, parent=snapshot)
         self.assertEqual(report["content_hash"], reference.content_hash)
+
+    def test_pair_over_tcp_then_run_fresh_demo(self):
+        x, y = self.a.parent / "x", self.a.parent / "y"
+        left, right = create_identity(x), create_identity(y)
+        with create_listener(port=0) as listener, ThreadPoolExecutor(1) as pool:
+            host, port = listener.getsockname()
+            with patch("bcm.identity.bind_listener", return_value=listener):
+                task = pool.submit(exchange, y, host, port, left, listen=True)
+                self.assertEqual(exchange(x, host, port, right, listen=False), right)
+                self.assertEqual(task.result(timeout=3), left)
+        self.client, self.server = Node(x, server=False), Node(y, server=True)
+        with self.connection(self.worker) as (channel, task):
+            result = migrate(self.client, channel, self.yielded, MAX_BYTES, demo=True)
+            self.assertTrue(result["reference_match"])
+            self.assertFalse(task.result()["reused"])
 
     def test_no_second_grant_for_same_generation(self):
         with self.connection(self.worker) as (channel, task):

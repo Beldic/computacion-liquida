@@ -6,11 +6,13 @@ Computación Líquida investiga un modelo en el que código, memoria y continuac
 
 > Concepto original y autoría: **Jordi Casado Sobrepere | Filosofía Sobreperiana**
 
-Este repositorio contiene el tercer hito técnico, **BCM/0.2-A**: dos procesos locales ya pueden transferirse snapshots BCM mediante TCP de loopback. El receptor delimita el mensaje, comprueba su codificación canónica y su identidad SHA-256, lo almacena por contenido y confirma la aceptación sin ejecutarlo automáticamente.
+La versión experimental **0.4.0a1** permite suspender un bloque en el equipo A, ceder un quantum al equipo B y recuperar su siguiente generación. La primera prueba reproduce el ejemplo de la suma 2 + 2. A se detiene en `YIELD` con la pila `[2, 2]`. B continúa desde `pc = 3` y devuelve el resultado `heap[0] = 4`. A verifica el hash final publicado en este repositorio.
 
-La revisión **0.2.0a2** endurece la máquina virtual tras una auditoría externa reproducible: caer fuera del programa produce ahora un `ExecutionError` controlado y los enteros BCM tienen un máximo portátil de 4096 bits. Las cuotas declaradas por un bloque pueden reducir los techos del protocolo, pero nunca ampliarlos.
+**[Guía de la prueba con Windows y Mac mini](docs/lan-0.4.md)** · [Formato de transporte y garantías](docs/lan-0.4.md#protocolo)
 
-La fundamentación completa se encuentra en [docs/computacion-liquida.md](docs/computacion-liquida.md), la semántica ejecutable en [docs/isa-0.1.md](docs/isa-0.1.md), el formato genealógico en [docs/snapshots-0.1.md](docs/snapshots-0.1.md) y el protocolo de transporte en [docs/wire-0.2.md](docs/wire-0.2.md).
+El transporte de loopback BCM-WIRE/0.2 sigue siendo el predeterminado para `send` y `receive`. El transporte BCM-WIRE/0.4 requiere dos identidades emparejadas y una IP privada explícita para salir del equipo. No se necesita un servidor externo.
+
+La fundamentación completa se encuentra en [docs/computacion-liquida.md](docs/computacion-liquida.md), la semántica ejecutable en [docs/isa-0.1.md](docs/isa-0.1.md), el formato genealógico en [docs/snapshots-0.1.md](docs/snapshots-0.1.md) y el protocolo local original en [docs/wire-0.2.md](docs/wire-0.2.md).
 
 ## Estado actual
 
@@ -33,7 +35,11 @@ El núcleo implementa:
 - genealogía mediante `generation` y `parent_hash`;
 - congelación, verificación y restauración desde la CLI;
 - framing TCP con longitud explícita en orden de red;
-- transferencia restringida a IPv4 de loopback;
+- transferencia local por loopback y modo LAN opcional con TLS 1.3 mutuo;
+- manifiesto, fragmentos de 64 KiB, verificación por fragmento y del documento completo;
+- recepción continua opcional con hasta cuatro clientes simultáneos;
+- registro verificable de generaciones y detección de progenitores ausentes;
+- cesión explícita por hash, persistencia de la decisión y recuperación de resultados;
 - límite predeterminado de 8 MiB y tiempos de espera finitos;
 - mensajes `snapshot`, `accepted` y `rejected` con correlación;
 - almacenamiento idempotente dirigido por `content_hash`;
@@ -151,7 +157,7 @@ El receptor valida el frame, el esquema y el hash antes de escribir un archivo c
 
 Enviar de nuevo el mismo snapshot es una operación idempotente: se acepta, pero la respuesta contiene `"stored": false` porque el contenido ya existe.
 
-El receptor termina después de una conexión y nunca ejecuta el bloque. Para interpretarlo hay que restaurarlo expresamente:
+El receptor termina después de una conexión salvo que se indique `--serve`. El comando `receive` nunca ejecuta el bloque. Para interpretarlo hay que restaurarlo expresamente:
 
 ```bash
 bcm restore /tmp/bcm-inbox/<content_hash>.snapshot.json \
@@ -187,14 +193,13 @@ computacion-liquida/
 
 El intérprete nunca usa `eval`, `exec` ni `pickle` con el documento BCM. El código recibido se representa exclusivamente mediante un conjunto cerrado de opcodes y operandos validados. Los límites del bloque solo pueden restringir los techos de recursos fijados por BCM, no elevarlos.
 
-BCM/0.2-A es un prototipo de laboratorio. SHA-256 detecta alteraciones y proporciona identidad por contenido, pero no autentica al emisor, cifra el canal ni demuestra que una transición haya sido ejecutada legítimamente. Por ello el código obliga a usar loopback IPv4 y no debe exponerse todavía a una LAN, a redes no confiables ni a tareas críticas.
+Esta versión está destinada a una LAN de laboratorio. `receive` solo almacena. Para ejecutar un quantum, `worker` exige la huella exacta del snapshot autorizado o la opción `--demo` y un mensaje `commit` del nodo emparejado. Los registros de cesión solo coordinan a los dos participantes que conservan sus directorios de identidad. El intérprete local permite estudiar y reproducir copias de un bloque al margen de esa coordinación.
 
 ## Próximos hitos
 
-1. **BCM/0.2-B:** receptor persistente y registro local de genealogías.
-2. **BCM/0.3:** fragmentación física de bloques variables.
-3. **BCM/0.4:** comunicación entre dos equipos de una LAN.
-4. **BCM/0.5:** firmas, capacidades y autenticación entre nodos.
+- Firmas de snapshots verificables fuera de la sesión TLS y políticas de capacidades.
+- Coordinación entre más de dos nodos y recuperación ante pérdida de un registro.
+- Descubrimiento y planificación de trabajo dentro de una LAN de laboratorio.
 
 ## Licencia
 

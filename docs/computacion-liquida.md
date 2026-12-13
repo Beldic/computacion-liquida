@@ -757,7 +757,7 @@ def run_quantum(block: BCMBlock, quantum: int) -> str:
 8. Devolver el resultado al supervisor.
 9. Registrar `B₀ → B₁ → B₂`.
 
-Los cuatro primeros puntos están implementados en BCM/0.2-A. Los restantes corresponden a BCM/0.2-B y fases de propiedad posteriores.
+Los cuatro primeros puntos se implementaron en BCM/0.2-A. El [piloto 0.4.0a1](lan-0.4.md) incorpora recepción continua, genealogía, cesión de un quantum y devolución del resultado. La exclusión se aplica a los dos registros de cesión, con las limitaciones indicadas en la guía.
 
 ### Fase 4 — Fragmentación física
 
@@ -934,15 +934,15 @@ El prototipo será funcional cuando cumpla simultáneamente:
 - [x] Ejecuta al menos diez opcodes definidos.
 - [x] Suspende sin estado parcial entre instrucciones.
 - [x] Serializa y reconstruye un bloque completo.
-- [ ] Detecta cualquier modificación de un fragmento.
+- [x] Verifica la integridad de cada fragmento y del documento reconstruido.
 - [ ] Impide ejecutar una generación sin propiedad.
-- [ ] Migra un bloque entre dos procesos locales.
+- [x] Migra un bloque entre dos procesos locales.
 - [ ] Migra un bloque entre dos equipos de la LAN.
-- [ ] Obtiene el mismo resultado local y distribuido.
+- [x] Obtiene el mismo resultado local y entre dos procesos en el ejemplo de referencia.
 - [x] Conserva la genealogía de generaciones.
 - [x] Rechaza entradas malformadas sin ejecutar código Python.
 - [x] Aplica límites de instrucciones y memoria.
-- [ ] Recupera al menos desde el último checkpoint confirmado.
+- [x] Recupera el resultado registrado si se interrumpe su devolución y se reintenta con el mismo par.
 
 ---
 

@@ -6,6 +6,8 @@
 
 BCM/0.2-A introduce la primera circulación efectiva de una generación BCM entre dos procesos. La unidad transmitida es un snapshot `BCM-SNAPSHOT/0.1` completo: código, estado, límites, capacidades e identidad genealógica viajan juntos.
 
+> Este documento describe el modo local original. Para los nodos emparejados, véase [BCM-WIRE/0.4](lan-0.4.md).
+
 ## Alcance
 
 Esta fase usa una conexión TCP sobre IPv4 de loopback. El emisor y el receptor deben ejecutarse en el mismo entorno de red local del sistema operativo, por ejemplo dos terminales dentro de una misma distribución WSL.
