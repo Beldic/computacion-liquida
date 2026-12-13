@@ -937,7 +937,7 @@ El prototipo será funcional cuando cumpla simultáneamente:
 - [x] Verifica la integridad de cada fragmento y del documento reconstruido.
 - [ ] Impide ejecutar una generación sin propiedad.
 - [x] Migra un bloque entre dos procesos locales.
-- [ ] Migra un bloque entre dos equipos de la LAN.
+- [x] Migra un bloque entre dos equipos de la LAN. [Prueba física entre Windows y macOS](lan-0.4.md#resultado-de-la-prueba-física).
 - [x] Obtiene el mismo resultado local y entre dos procesos en el ejemplo de referencia.
 - [x] Conserva la genealogía de generaciones.
 - [x] Rechaza entradas malformadas sin ejecutar código Python.

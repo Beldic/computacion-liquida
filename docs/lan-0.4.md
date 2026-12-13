@@ -2,6 +2,18 @@
 
 El equipo A (Windows) ejecuta dos instrucciones `PUSH` y un `YIELD`. El equipo B (Mac) recibe el bloque suspendido, verifica la cesión y ejecuta `ADD`, `STORE 0` y `HALT`. El resultado vuelve a Windows por la misma conexión. La prueba compara el hash de la generación final con el de [suma-final.snapshot.json](../examples/suma-final.snapshot.json).
 
+## Resultado de la prueba física
+
+El 13 de diciembre de 2026 se ejecutó el ejemplo `ejemplo-suma-2-2` en dos equipos físicos de la misma LAN con la [revisión 873264e](https://github.com/Beldic/computacion-liquida/commit/873264e7207e0f4ddefc29b9c0532966fc4497f3). Las 83 pruebas automatizadas pasaron en cada equipo antes del ensayo en red.
+
+| Equipo | Intérprete | Operación comprobada |
+|---|---|---|
+| Windows | Python 3.13.5 | Suspendió el bloque con la pila `[2, 2]` en `pc = 3` y registró la cesión al Mac. |
+| Mac mini | Python 3.12.1 | Reanudó en `pc = 3`, ejecutó tres instrucciones y devolvió la generación 2 con `pc = 6`, `halted = true` y `heap[0] = 4`. El trabajador indicó `reused = false`. |
+| Windows | Python 3.13.5 | Recibió y verificó la generación final. Los tres archivos de esta ejecución coincidieron byte a byte con los ejemplos del repositorio. |
+
+El historial de ambos nodos verificó los enlaces entre las generaciones 0, 1 y 2. La prueba acredita la continuidad del estado en este par de intérpretes. La coordinación de los nodos no impide que alguien reproduzca por separado una copia local del bloque.
+
 ## Preparación
 
 Usa dos equipos de confianza de la misma LAN con Python 3.12 o posterior, soporte para TLS 1.3 y ALPN, Git y OpenSSL 3. En Windows, BCM también busca OpenSSL en Git para Windows. La biblioteca estándar de Python basta para ejecutar el proyecto desde el código fuente.
@@ -115,6 +127,7 @@ Para ceder un quantum de un programa propio, revisa el documento y valida el has
 
 ## Si algo falla
 
+- Si PowerShell muestra `WinError 10061` al emparejar, comprueba la IP y el puerto, y mira si el Mac ha vuelto al indicador de Terminal con `timed out`. Si caducó la espera sin emparejar, vuelve a ejecutar `pair --listen` con los argumentos del paso inicial y conecta desde Windows en los siguientes 120 segundos. Si ambos nodos ya tienen `peer.crt`, pasa directamente a `worker` y `migrate`.
 - Si se agota el tiempo de escucha, vuelve a iniciar primero el comando de B. El puerto predeterminado es TCP 7337. Puedes cambiarlo con `--port` en ambos extremos. Usa una red local de confianza y comprueba que las políticas del sistema permiten esa comunicación. No hace falta redirigir puertos del router.
 - Si falla TLS, verifica las huellas, la fecha de ambos equipos y los certificados. El modo LAN no vuelve al transporte sin cifrar.
 - Si se interrumpe la devolución, conserva las dos carpetas de identidad y repite la misma operación. B recupera el resultado ya confirmado. Si el proceso cae antes de confirmar la transacción, el cálculo puro puede repetirse desde el snapshot anterior.

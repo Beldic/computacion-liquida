@@ -8,7 +8,7 @@ Computación Líquida investiga un modelo en el que código, memoria y continuac
 
 La versión experimental **0.4.0a1** permite suspender un bloque en el equipo A, ceder un quantum al equipo B y recuperar su siguiente generación. La primera prueba reproduce el ejemplo de la suma 2 + 2. A se detiene en `YIELD` con la pila `[2, 2]`. B continúa desde `pc = 3` y devuelve el resultado `heap[0] = 4`. A verifica el hash final publicado en este repositorio.
 
-**[Guía de la prueba con Windows y Mac mini](docs/lan-0.4.md)** · [Formato de transporte y garantías](docs/lan-0.4.md#protocolo)
+**[Resultado de la prueba física entre Windows y Mac mini](docs/lan-0.4.md#resultado-de-la-prueba-física)** · [Cómo reproducirla](docs/lan-0.4.md#preparación) · [Formato de transporte y garantías](docs/lan-0.4.md#protocolo)
 
 El transporte de loopback BCM-WIRE/0.2 sigue siendo el predeterminado para `send` y `receive`. El transporte BCM-WIRE/0.4 requiere dos identidades emparejadas y una IP privada explícita para salir del equipo. No se necesita un servidor externo.
 
